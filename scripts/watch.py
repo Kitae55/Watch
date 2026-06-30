@@ -16,7 +16,16 @@ SCRIPT_DIR = Path(__file__).parent.resolve()
 sys.path.insert(0, str(SCRIPT_DIR))
 
 from download import download, is_url  # noqa: E402
-from frames import MAX_FPS, auto_fps, auto_fps_focus, extract, format_time, get_metadata, parse_time  # noqa: E402
+from frames import (  # noqa: E402
+    HARD_MAX_FRAMES,
+    MAX_FPS,
+    auto_fps,
+    auto_fps_focus,
+    extract,
+    format_time,
+    get_metadata,
+    parse_time,
+)
 from transcribe import filter_range, format_transcript, parse_vtt  # noqa: E402
 from whisper import load_api_key, transcribe_video  # noqa: E402
 
@@ -27,9 +36,15 @@ def main() -> int:
         description="Download a video, extract auto-scaled frames, and surface the transcript.",
     )
     ap.add_argument("source", help="Video URL or local file path")
-    ap.add_argument("--max-frames", type=int, default=80, help="Cap on frame count (default 80, hard max 100)")
+    ap.add_argument("--max-frames", type=int, default=80, help=f"Cap on frame count (default 80, hard max {HARD_MAX_FRAMES})")
     ap.add_argument("--resolution", type=int, default=512, help="Frame width in pixels (default 512)")
-    ap.add_argument("--fps", type=float, default=None, help="Override auto-fps")
+    ap.add_argument("--fps", type=float, default=None, help="Override auto-fps. Honored verbatim — NOT clamped to 2 fps — so you can sample fast transitions.")
+    ap.add_argument(
+        "--every-frame",
+        action="store_true",
+        help="High-density mode: sample at the video's native fps (every frame, no gaps), "
+             "capped by --max-frames. Pair with a tight --start/--end window — token cost is high.",
+    )
     ap.add_argument("--start", type=str, default=None, help="Range start (SS, MM:SS, or HH:MM:SS)")
     ap.add_argument("--end", type=str, default=None, help="Range end (SS, MM:SS, or HH:MM:SS)")
     ap.add_argument("--out-dir", type=str, default=None, help="Working directory (default: tmp)")
@@ -46,7 +61,7 @@ def main() -> int:
     )
     args = ap.parse_args()
 
-    max_frames = min(args.max_frames, 100)
+    max_frames = min(args.max_frames, HARD_MAX_FRAMES)
 
     if args.out_dir:
         work = Path(args.out_dir).expanduser().resolve()
@@ -80,19 +95,40 @@ def main() -> int:
     effective_duration = max(0.0, effective_end - effective_start)
     focused = start_sec is not None or end_sec is not None
 
-    if focused:
+    native_fps = meta.get("fps") or 0.0
+
+    if args.every_frame:
+        # High-density: sample at native rate so no transition frame is skipped.
+        # --max-frames caps the count (and ffmpeg enforces it during extraction).
+        fps = native_fps if native_fps > 0 else MAX_FPS
+        target = min(max_frames, max(1, int(round(fps * effective_duration))))
+    elif focused:
         fps, target = auto_fps_focus(effective_duration, max_frames=max_frames)
     else:
         fps, target = auto_fps(effective_duration, max_frames=max_frames)
+    # Explicit --fps wins and is honored verbatim — deliberately NOT clamped to
+    # MAX_FPS — so a caller can request native-rate sampling for fast cuts/fades.
     if args.fps is not None:
-        fps = min(args.fps, MAX_FPS)
-        target = max(1, int(round(fps * effective_duration)))
+        fps = args.fps
+        target = min(max_frames, max(1, int(round(fps * effective_duration))))
 
     scope = (
         f"{format_time(effective_start)}-{format_time(effective_end)} ({effective_duration:.1f}s)"
         if focused else f"full {effective_duration:.1f}s"
     )
     print(f"[watch] extracting ~{target} frames at {fps:.3f} fps over {scope}…", file=sys.stderr)
+    if target > 150:
+        print(
+            f"[watch] high-density: ~{target} frames ≈ {int(target * 0.7)}k-{target}k image tokens. "
+            "Narrow --start/--end if this is heavier than you intended.",
+            file=sys.stderr,
+        )
+    if (args.every_frame or (args.fps is not None and args.fps > MAX_FPS)) and not focused and full_duration > 60:
+        print(
+            "[watch] high-density over a full long video — only the first "
+            f"{max_frames} frames are captured. Add --start/--end to target the moment you care about.",
+            file=sys.stderr,
+        )
 
     frames = extract(
         video_path,
@@ -161,7 +197,12 @@ def main() -> int:
         )
     if meta.get("width") and meta.get("height"):
         print(f"- **Resolution:** {meta['width']}x{meta['height']} ({meta.get('codec') or 'unknown codec'})")
-    mode = "focused" if focused else "full"
+    if args.every_frame:
+        mode = "every-frame"
+    elif focused:
+        mode = "focused"
+    else:
+        mode = "full"
     print(f"- **Frames:** {len(frames)} @ {fps:.3f} fps, {mode} mode (budget {target}, max {max_frames})")
     print(f"- **Frame size:** {args.resolution}px wide")
     if transcript_segments:

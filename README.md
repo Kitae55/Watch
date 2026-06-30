@@ -47,7 +47,7 @@ Claude is great at reading and synthesizing — but until now, video was the one
 
 1. **You paste a video and a question.** URL (anything yt-dlp supports — YouTube, Loom, TikTok, X, Instagram, plus a few hundred more) or a local path (`.mp4`, `.mov`, `.mkv`, `.webm`).
 2. **`yt-dlp` downloads it.** For URLs, into a temp working directory. For local files, no download — just probed in place.
-3. **`ffmpeg` extracts frames at an auto-scaled rate.** The frame budget is duration-aware: ≤30s gets ~30 frames, 30-60s gets ~40, 1-3min gets ~60, 3-10min gets ~80, longer gets 100 sparsely. Hard ceilings: 2 fps, 100 frames. JPEGs at 512px wide by default — bump with `--resolution 1024` if Claude needs to read on-screen text.
+3. **`ffmpeg` extracts frames at an auto-scaled rate.** The frame budget is duration-aware: ≤30s gets ~30 frames, 30-60s gets ~40, 1-3min gets ~60, 3-10min gets ~80, longer gets up to 100 sparsely. Auto-mode caps at 2 fps; for full frame-by-frame detail, `--every-frame` / `--fps` sample at the native rate (see "High-density mode"). JPEGs at 512px wide by default — bump with `--resolution 1024` if Claude needs to read on-screen text.
 4. **The transcript comes from one of two places.** First try: `yt-dlp` pulls native captions (manual or auto-generated) from the source. Free, instant, accurate-ish. Fallback: extract a mono 16 kHz audio clip and ship it to Whisper — Groq's `whisper-large-v3` (preferred — cheaper and faster) or OpenAI's `whisper-1`.
 5. **Frames + transcript are handed to Claude.** The script prints frame paths with `t=MM:SS` markers and the transcript with timestamps. Claude `Read`s each frame in parallel — JPEGs render directly as images in its context.
 6. **Claude answers grounded in what's actually on screen and in the audio.** Not "based on the description" or "according to the title." It saw the frames. It heard the transcript. It answers the way someone who watched the video would.
@@ -65,7 +65,20 @@ Token cost is dominated by frames. Every frame is an image; image tokens add up 
 | 3 - 10 min | ~80 frames | Sparse but workable |
 | > 10 min | 100 frames | "Sparse scan" warning — re-run focused |
 
-When the user names a moment ("around 2:30", "the last 30 seconds", "from 0:45 to 1:00"), pass `--start` / `--end`. Focused mode gets denser per-second budgets, capped at 2 fps. Far more useful than a sparse pass over the whole thing.
+When the user names a moment ("around 2:30", "the last 30 seconds", "from 0:45 to 1:00"), pass `--start` / `--end`. Focused mode gets denser per-second budgets, capped at 2 fps in auto-mode. Far more useful than a sparse pass over the whole thing.
+
+### High-density mode — every transition frame
+
+Auto-mode tops out at 2 fps, so a cut/fade/wipe shorter than ~500ms can fall between frames. To see **every** frame, sample at the native rate over a tight window:
+
+```
+/watch "$URL" --start 0:45 --end 0:48 --every-frame --max-frames 120
+/watch "$URL" --start 0:45 --end 0:48 --fps 30 --max-frames 120
+```
+
+- `--every-frame` samples at the source's native fps (no gaps); `--fps N` pins an exact rate and is honored verbatim (no 2 fps clamp).
+- Always pair with a narrow `--start`/`--end` — and raise `--max-frames` to cover the window (a 4s clip at 30fps = 120 frames). Otherwise the run truncates to the first 80 frames.
+- Watch the token cost: ~100 frames ≈ 50-80k image tokens; 300+ can fill a context window. Shorten the time window before touching resolution.
 
 ## Install
 
@@ -145,9 +158,10 @@ Focused on a specific section — denser frame budget, lower token cost:
 
 Other knobs (passed to `scripts/watch.py`):
 
-- `--max-frames N` — lower the frame cap for a tighter token budget.
+- `--max-frames N` — frame-count cap. Lower it for a tighter token budget; raise it (up to 1000) for high-density runs.
 - `--resolution W` — bump frame width to 1024 px when Claude needs to read on-screen text (slides, terminals, code).
-- `--fps F` — override the auto-fps calculation (still capped at 2 fps).
+- `--fps F` — override the auto-fps calculation. Honored verbatim — not clamped to 2 fps.
+- `--every-frame` — sample at the video's native fps (every frame, no gaps), capped by `--max-frames`. Pair with a tight `--start`/`--end`.
 - `--whisper groq|openai` — force a specific Whisper backend.
 - `--no-whisper` — disable transcription entirely; frames only.
 - `--out-dir DIR` — keep working files somewhere specific (default: auto-generated tmp dir).
@@ -155,7 +169,7 @@ Other knobs (passed to `scripts/watch.py`):
 ## Limits
 
 - **Best accuracy: under 10 minutes.** Past that the script prints a "sparse scan" warning — re-run focused on the part you actually care about with `--start`/`--end`.
-- **Hard caps: 2 fps, 100 frames.** Frame count drives token cost; the script enforces this even when the auto-fps math would imply higher.
+- **Auto-mode caps: 2 fps, ~100 frames.** Frame count drives token cost, so auto-mode enforces these even when the math implies higher. Override with `--every-frame` / `--fps` / `--max-frames` (up to 1000) when you need full frame-by-frame detail — pair with a tight `--start`/`--end`.
 - **Whisper upload limit: 25 MB.** At mono 16 kHz that's about 50 minutes of audio. Longer videos need either captions or `--start`/`--end` to a smaller window.
 - **No private platforms.** This skill doesn't log into anything. Public URLs and local files only. If yt-dlp can't reach it without auth, neither can `/watch`.
 
