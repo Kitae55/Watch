@@ -7,6 +7,7 @@ then Reads each frame path to see the video.
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 import tempfile
 from pathlib import Path
@@ -18,7 +19,7 @@ sys.path.insert(0, str(SCRIPT_DIR))
 from download import download, is_url  # noqa: E402
 from frames import MAX_FPS, auto_fps, auto_fps_focus, extract, format_time, get_metadata, parse_time  # noqa: E402
 from transcribe import filter_range, format_transcript, parse_vtt  # noqa: E402
-from whisper import load_api_key, transcribe_video  # noqa: E402
+from whisper import load_api_key, resolve_model_alias, transcribe_video  # noqa: E402
 
 
 def main() -> int:
@@ -44,7 +45,24 @@ def main() -> int:
         default=None,
         help="Force a specific Whisper backend. Default priority: local (whisper.cpp/mlx) → Groq → OpenAI.",
     )
+    ap.add_argument(
+        "--accurate",
+        action="store_true",
+        help="Use the max-accuracy local model (large-v3) instead of the fast default (turbo). Slower.",
+    )
+    ap.add_argument(
+        "--model",
+        default=None,
+        help="Local whisper.cpp model: an alias (turbo, large-v3, medium, small, base) or a path to a ggml .bin. "
+             "Overrides the auto-pick (and --accurate). Cloud backends ignore this.",
+    )
     args = ap.parse_args()
+
+    # Translate the friendly --model / --accurate into WHISPER_MODEL, which the
+    # local whisper.cpp backend honors. (Cloud backends have fixed models.)
+    chosen_model = args.model or ("large-v3" if args.accurate else None)
+    if chosen_model:
+        os.environ["WHISPER_MODEL"] = resolve_model_alias(chosen_model)
 
     max_frames = min(args.max_frames, 100)
 

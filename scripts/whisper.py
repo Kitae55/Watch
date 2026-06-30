@@ -44,16 +44,29 @@ LOCAL_MODEL_DIRS = (
     "/usr/local/share/whisper-cpp",
     str(Path.home() / ".cache" / "whisper"),
 )
-# Preferred ggml models, best-first. Quantized turbo is the disk-frugal default.
+# Preferred ggml models, best-first. Full large-v3-turbo is the default: fast and
+# high-quality. Quantized variants are disk-frugal fallbacks; full large-v3 is the
+# max-accuracy option (reach it with --accurate / --model large-v3, or WHISPER_MODEL).
 LOCAL_MODEL_NAMES = (
-    "ggml-large-v3-turbo-q5_0.bin",
     "ggml-large-v3-turbo.bin",
-    "ggml-large-v3-q5_0.bin",
+    "ggml-large-v3-turbo-q5_0.bin",
     "ggml-large-v3.bin",
+    "ggml-large-v3-q5_0.bin",
     "ggml-medium.bin",
     "ggml-small.bin",
     "ggml-base.bin",
 )
+
+# Friendly names for --model / --accurate, mapped to ggml filenames.
+MODEL_ALIASES = {
+    "turbo": "ggml-large-v3-turbo.bin",
+    "large-v3-turbo": "ggml-large-v3-turbo.bin",
+    "accurate": "ggml-large-v3.bin",
+    "large-v3": "ggml-large-v3.bin",
+    "medium": "ggml-medium.bin",
+    "small": "ggml-small.bin",
+    "base": "ggml-base.bin",
+}
 
 
 def _find_ggml_model() -> str | None:
@@ -67,6 +80,27 @@ def _find_ggml_model() -> str | None:
             if candidate.exists():
                 return str(candidate)
     return None
+
+
+def resolve_model_alias(name: str) -> str:
+    """Map a friendly model name to a whisper.cpp ggml model path.
+
+    Accepts an alias (turbo, large-v3/accurate, medium, small, base), a bare
+    ggml filename, or a path to a `.bin`. Returns the resolved path; raises
+    SystemExit if the model file isn't found in the known dirs.
+    """
+    p = Path(name).expanduser()
+    if p.suffix == ".bin" and p.exists():
+        return str(p)
+    fname = MODEL_ALIASES.get(name.lower()) or (name if name.endswith(".bin") else f"ggml-{name}.bin")
+    for directory in LOCAL_MODEL_DIRS:
+        candidate = Path(directory) / fname
+        if candidate.exists():
+            return str(candidate)
+    raise SystemExit(
+        f"whisper model '{name}' not found (looked for {fname} in: "
+        + ", ".join(LOCAL_MODEL_DIRS) + "). Download it there first."
+    )
 
 
 def detect_local_engine(model_override: str | None = None) -> dict | None:

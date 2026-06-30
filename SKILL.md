@@ -82,6 +82,8 @@ Optional flags:
 - `--fps F` — override auto-fps (clamped to 2 fps max)
 - `--out-dir DIR` — keep working files somewhere specific (default: an auto-generated tmp dir)
 - `--whisper local|groq|openai` — force a specific Whisper backend (default priority: local whisper.cpp/mlx → Groq → OpenAI, first available wins)
+- `--accurate` — use the max-accuracy local model (`large-v3`) instead of the fast default (`large-v3-turbo`). Slower; use when transcription quality matters more than speed.
+- `--model turbo|large-v3|medium|…|<path>` — pick the local whisper.cpp model by alias or path (overrides the auto-pick and `--accurate`). Cloud backends ignore it.
 - `--no-whisper` — disable the Whisper fallback entirely (frames-only if no captions)
 
 ### Focusing on a section (higher frame rate)

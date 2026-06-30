@@ -6,7 +6,8 @@ All notable changes to `/watch` are documented here.
 
 ### Added
 - **Local Whisper backend — no API key, no network, no upload limit.** Auto-detects two engines: `whisper.cpp` (`whisper-cli` binary + a `ggml-*.bin` model, Metal-accelerated on Apple Silicon) and the `mlx_whisper` / `whisper` Python CLIs. `--whisper local` forces it. whisper.cpp gets 16 kHz WAV; the Python CLIs take the existing mp3.
-- `$WHISPER_MODEL` env var to point whisper.cpp at a specific ggml model file.
+- `--accurate` flag (use `large-v3`) and `--model turbo|large-v3|<path>` for picking the local whisper.cpp model by friendly alias — no more typing a full `WHISPER_MODEL=/…/ggml-*.bin` path. `$WHISPER_MODEL` still works for an explicit override.
+- Model auto-pick now prefers full `large-v3-turbo` over the quantized variant when both are present.
 
 ### Changed
 - Whisper backend priority is now **local → Groq → OpenAI** (was Groq → OpenAI). The first available backend wins; key-only setups are unaffected. `--whisper` now accepts `local`.

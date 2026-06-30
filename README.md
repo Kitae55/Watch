@@ -152,6 +152,8 @@ Other knobs (passed to `scripts/watch.py`):
 - `--resolution W` — bump frame width to 1024 px when Claude needs to read on-screen text (slides, terminals, code).
 - `--fps F` — override the auto-fps calculation (still capped at 2 fps).
 - `--whisper local|groq|openai` — force a specific Whisper backend (default priority: local → Groq → OpenAI).
+- `--accurate` — use the max-accuracy local model (`large-v3`) instead of the fast default (`large-v3-turbo`).
+- `--model turbo|large-v3|<path>` — pick the local whisper.cpp model by alias or path.
 - `--no-whisper` — disable transcription entirely; frames only.
 - `--out-dir DIR` — keep working files somewhere specific (default: auto-generated tmp dir).
 
